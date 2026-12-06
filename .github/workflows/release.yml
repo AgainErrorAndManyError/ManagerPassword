@@ -1,0 +1,59 @@
+# Сборка релиза: git tag v0.2.0 && git push origin v0.2.0
+# Публикует на странице Releases установщики (NSIS и MSI) и portable exe.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build and publish release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: ManagerPassword ${{ github.ref_name }}
+          releaseBody: |
+            Файлы ниже:
+            - `…_x64-setup.exe` — установщик (рекомендуется)
+            - `…_x64_en-US.msi` — установщик MSI
+            - `…_x64-portable.exe` — программа без установки
+
+            Данные хранятся в `%APPDATA%\com.local.managerpassword` и общие для всех вариантов.
+            Программа не подписана: если появится SmartScreen, нажмите «Подробнее → Выполнить в любом случае».
+          releaseDraft: false
+          prerelease: false
+
+      - name: Upload portable exe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart("v")
+          $name = "ManagerPassword_${version}_x64-portable.exe"
+          Copy-Item "src-tauri/target/release/manager-password.exe" $name
+          gh release upload $tag $name --clobber

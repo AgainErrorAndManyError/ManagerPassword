@@ -1,0 +1,49 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Tauri / Rust
+src-tauri/target
+src-tauri/gen/schemas
+
+# Локальные настройки Claude Code и граф graphify
+graphify-out/
+
+# Экспорты с паролями открытым текстом — никогда не коммитить
+*-export.txt
+ManagerPassword-export*.txt
+*.passwords.txt
+
+# Секреты и ключи подписи
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+
+# Рабочие заметки по продукту и дизайну (только локально)
+PRODUCT.md
+DESIGN.md
+
+# Локальные настройки инструментов
+.claude/
+.vscode/
