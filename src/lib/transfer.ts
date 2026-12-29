@@ -118,10 +118,54 @@ export function parseImport(text: string, catalog: CatalogItem[]): ImportResult 
   return { profiles, newItems, entryCount };
 }
 
-/** Добавить к текущим: профили с тем же ником объединяются, повторы (сервис + логин) пропускаются */
+/**
+ * Импорт из другого vault.dat. Сервисы сопоставляем с текущим каталогом по категории и названию,
+ * недостающие добавляем как свои. id выдаём новые, чтобы не совпали с уже существующими.
+ */
+export function importVault(data: { profiles: Profile[]; catalog: CatalogItem[] }, catalog: CatalogItem[]): ImportResult {
+  const source = new Map(data.catalog.map((c) => [c.id, c]));
+  const newItems: CatalogItem[] = [];
+  const ids = new Map<string, string>();
+  const resolve = (serviceId: string) => {
+    const known = ids.get(serviceId);
+    if (known) return known;
+    const src = source.get(serviceId);
+    let item =
+      src && [...catalog, ...newItems].find((c) => c.category === src.category && norm(c.name) === norm(src.name));
+    if (!item) {
+      item = src
+        ? { ...src, id: uid(), custom: true, defaultIcon: undefined }
+        : { id: uid(), category: "software", name: "Неизвестный сервис", icon: { kind: "mono" }, color: "#9BA1A9", custom: true };
+      newItems.push(item);
+    }
+    ids.set(serviceId, item.id);
+    return item.id;
+  };
+  const profiles = data.profiles.map((p) => ({
+    ...p,
+    id: uid(),
+    entries: p.entries.map((e) => ({ ...e, id: uid(), serviceId: resolve(e.serviceId) })),
+  }));
+  return { profiles, newItems, entryCount: profiles.reduce((n, p) => n + p.entries.length, 0) };
+}
+
+/** Содержимое записи для сравнения: порядок полей и пустые поля не важны */
+function entryKey(e: Entry): string {
+  const fields = e.fields
+    .filter((f) => f.value)
+    .map((f) => {
+      const kind = f.kind === "custom" ? kindFromLabel(f.label) : f.kind;
+      return JSON.stringify([kind, kind === "custom" ? norm(f.label) : "", displayValue(f)]);
+    });
+  return JSON.stringify([e.serviceId, ...fields.sort()]);
+}
+
+/**
+ * Добавить к текущим: профили с тем же ником объединяются. Пропускаются только полностью одинаковые записи,
+ * отличающиеся (например, другим паролем) встают сразу после записей того же сервиса.
+ */
 export function mergeProfiles(current: Profile[], incoming: Profile[]): Profile[] {
   const out = current.map((p) => ({ ...p, entries: [...p.entries] }));
-  const loginOf = (e: Entry) => e.fields.find((f) => f.kind === "login")?.value ?? "";
   for (const inc of incoming) {
     const ex = out.find((p) => norm(p.name) === norm(inc.name));
     if (!ex) {
@@ -129,9 +173,16 @@ export function mergeProfiles(current: Profile[], incoming: Profile[]): Profile[
       continue;
     }
     ex.favorite = ex.favorite || inc.favorite;
+    const known = new Set(ex.entries.map(entryKey));
     for (const e of inc.entries) {
-      const dup = ex.entries.some((x) => x.serviceId === e.serviceId && loginOf(x) === loginOf(e));
-      if (!dup) ex.entries.push(e);
+      const key = entryKey(e);
+      if (known.has(key)) continue;
+      known.add(key);
+      const last = ex.entries.map((x) => x.serviceId).lastIndexOf(e.serviceId);
+      // Основная почта в профиле одна: у текущих записей отметку не отбираем
+      const keepMain = last >= 0 || ex.entries.some((x) => x.primary);
+      const added = e.primary && keepMain ? { ...e, primary: undefined } : e;
+      ex.entries.splice(last >= 0 ? last + 1 : ex.entries.length, 0, added);
     }
   }
   return out;

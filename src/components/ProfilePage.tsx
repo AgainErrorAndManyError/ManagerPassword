@@ -252,9 +252,11 @@ function EntryBlock({
   onCopy: (value: string, label: string) => void;
 }) {
   const [showExtra, setShowExtra] = useState(false);
-  const rows = entry.fields.filter((f) => !FLAG_KINDS.includes(f.kind));
   const google = hasGoogleAuth(entry.fields);
-  const hasMain = rows.some((f) => MAIN_FIELDS.includes(f.kind));
+  const visible = entry.fields.filter((f) => !FLAG_KINDS.includes(f.kind));
+  const hasMain = visible.some((f) => MAIN_FIELDS.includes(f.kind));
+  // при входе через Google своих логина и пароля обычно нет — пустые строки не показываем
+  const rows = google ? visible.filter((f) => !MAIN_FIELDS.includes(f.kind) || f.value.trim()) : visible;
   const main = hasMain ? rows.filter((f) => MAIN_FIELDS.includes(f.kind)) : rows;
   const extra = hasMain ? rows.filter((f) => !MAIN_FIELDS.includes(f.kind)) : [];
   const item = sortable?.itemProps(entry.id);
@@ -325,11 +327,13 @@ function EntryBlock({
           </ConfirmButton>
         </div>
       </div>
-      <div className="fields">
-        {main.map((f) => (
-          <FieldRow key={f.id} field={f} onCopy={onCopy} />
-        ))}
-      </div>
+      {main.length > 0 && (
+        <div className="fields">
+          {main.map((f) => (
+            <FieldRow key={f.id} field={f} onCopy={onCopy} />
+          ))}
+        </div>
+      )}
       {extra.length > 0 && (
         <>
           <div className={`collapse${showExtra ? "" : " is-closed"}`}>

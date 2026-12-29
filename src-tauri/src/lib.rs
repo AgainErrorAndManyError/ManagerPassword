@@ -1,4 +1,5 @@
 mod dpapi;
+mod sealed;
 mod vault;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -12,6 +13,14 @@ pub fn run() {
             vault::vault_save,
             vault::vault_info,
             vault::vault_reveal,
+            vault::vault_move,
+            vault::vault_locate,
+            vault::vault_set_recovery,
+            vault::vault_clear_recovery,
+            vault::vault_recoverable,
+            vault::vault_unlock,
+            vault::vault_pick,
+            vault::vault_read,
             vault::export_file,
             vault::system_accent,
         ])

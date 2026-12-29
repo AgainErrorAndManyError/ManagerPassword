@@ -1,4 +1,4 @@
-# Сборка релиза: git tag v0.2.0 && git push origin v0.2.0
+# Сборка релиза: git tag v0.3.0 && git push origin v0.3.0
 # Публикует на странице Releases установщики (NSIS и MSI) и portable exe.
 name: Release
 

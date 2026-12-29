@@ -45,7 +45,10 @@ export function restoreCatalog(stored: CatalogItem[], removed: string[] = []): C
 /** null — хранилища ещё нет (первый запуск). Ошибка — файл есть, но прочитать его нельзя. */
 export async function loadVault(): Promise<VaultData | null> {
   const json = await invoke<string | null>("vault_load");
-  if (json === null) return null;
+  return json === null ? null : parseVault(json);
+}
+
+export function parseVault(json: string): VaultData {
   let data: Partial<VaultFile>;
   try {
     data = JSON.parse(json);
@@ -96,9 +99,26 @@ export function flushVault(): Promise<void> {
 export interface VaultInfo {
   dir: string;
   backups: number;
+  /** Данные лежат не в стандартной папке */
+  custom: boolean;
+  /** Задан пароль восстановления */
+  recovery: boolean;
 }
 
 export const vaultInfo = () => invoke<VaultInfo>("vault_info");
+/** Перенести данные: reset — обратно в стандартную папку, иначе откроется выбор папки. false — передумали */
+export const moveVault = (reset: boolean) => invoke<boolean>("vault_move", { reset });
+/** Указать папку, где уже лежит vault.dat */
+export const locateVault = () => invoke<boolean>("vault_locate");
+/** Пароль восстановления: с ним vault.dat открывается в любой Windows */
+export const setRecovery = (password: string) => invoke<void>("vault_set_recovery", { password });
+export const clearRecovery = () => invoke<void>("vault_clear_recovery");
+/** Своё хранилище не открылось: подойдёт ли пароль, и открыть им (дальше пароль на этом ПК не нужен) */
+export const vaultRecoverable = () => invoke<boolean>("vault_recoverable");
+export const unlockVault = (password: string) => invoke<void>("vault_unlock", { password });
+/** Чужой vault.dat для импорта. json = null — нужен пароль */
+export const pickVault = () => invoke<{ path: string; json: string | null } | null>("vault_pick");
+export const readVault = (path: string, password: string) => invoke<string>("vault_read", { path, password });
 export const revealVault = () => invoke<void>("vault_reveal");
 export const systemAccent = () => invoke<string | null>("system_accent");
 

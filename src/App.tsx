@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppWindow, FolderOpen, Gamepad2, Globe, LayoutGrid, Mail, RotateCw, Settings as SettingsIcon, Star, TriangleAlert } from "lucide-react";
+import { AppWindow, FolderInput, FolderOpen, Gamepad2, Globe, LayoutGrid, Mail, RotateCw, Settings as SettingsIcon, Star, TriangleAlert } from "lucide-react";
 import type { CatalogItem, Entry, Profile } from "./types";
 import { DEFAULT_CATALOG } from "./data/catalog";
 import { DEMO_PROFILES } from "./data/demo";
@@ -7,13 +7,28 @@ import { uid } from "./lib/fields";
 import { ACCENTS, WINDOWS_ACCENT_FALLBACK, applyTheme, applyTitlebar, loadSetting, saveSetting } from "./lib/themes";
 import { withTransition } from "./lib/motion";
 import { exportCatalog, exportText, mergeCatalog, mergeProfiles, type ImportResult } from "./lib/transfer";
-import { NATIVE, loadVault, revealVault, saveTextFile, saveVault, systemAccent } from "./lib/vault";
+import {
+  NATIVE,
+  clearRecovery,
+  flushVault,
+  loadVault,
+  locateVault,
+  moveVault,
+  revealVault,
+  saveTextFile,
+  saveVault,
+  setRecovery,
+  systemAccent,
+  unlockVault,
+  vaultRecoverable,
+} from "./lib/vault";
 import { plural } from "./lib/profile";
 import { Home, type HomeFilters, type Section } from "./components/Home";
 import { ProfilePage } from "./components/ProfilePage";
 import { DrawerClosing, EntryEditor, ProfileEditor } from "./components/Editors";
-import { Settings } from "./components/Settings";
+import { Settings, type SettingsTab } from "./components/Settings";
 import { TooltipLayer } from "./components/ui";
+import { RecoveryPrompt } from "./components/Recovery";
 import { Titlebar } from "./components/Titlebar";
 import "./styles.css";
 
@@ -35,7 +50,7 @@ const NAV_CATEGORIES: NavItem[] = [
 const DRAWER_EXIT_MS = 180;
 
 /** loading — читаем хранилище; error — файл есть, но не открылся (тогда ничего не сохраняем, чтобы не затереть его) */
-type VaultStatus = { state: "loading" } | { state: "ready" } | { state: "error"; message: string };
+type VaultStatus = { state: "loading" } | { state: "ready" } | { state: "error"; message: string; recoverable: boolean };
 
 export default function App() {
   // В браузерном превью — демо-профили; в приложении — то, что лежит в хранилище
@@ -58,6 +73,8 @@ export default function App() {
   const [removedDefaults, setRemovedDefaults] = useState<string[]>([]);
   const [vault, setVault] = useState<VaultStatus>({ state: NATIVE ? "loading" : "ready" });
   const [saveError, setSaveError] = useState("");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("look");
+  const [locateError, setLocateError] = useState("");
   /** Первое изменение состояния после загрузки — это сама загрузка, её сохранять не нужно */
   const skipSave = useRef(true);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
@@ -94,7 +111,10 @@ export default function App() {
         }
         setVault({ state: "ready" });
       })
-      .catch((e) => setVault({ state: "error", message: e instanceof Error ? e.message : String(e) }));
+      .catch(async (e) => {
+        const recoverable = await vaultRecoverable().catch(() => false);
+        setVault({ state: "error", message: e instanceof Error ? e.message : String(e), recoverable });
+      });
   }, []);
 
   // Автосохранение: каждое изменение профилей или каталога сразу шифруется и пишется на диск
@@ -147,19 +167,16 @@ export default function App() {
   /** Запись, к которой нужно прокрутить только что открытый профиль (щелчок по значку на карточке) */
   const [focusEntry, setFocusEntry] = useState<string>();
 
+  /** При уходе из профиля аватар не перелетает в карточку, какой бы кнопкой ни вышли; при открытии — перелетает */
+  const setAvatarMorph = (on: boolean) => document.documentElement.classList.toggle("vt-back", !on);
+
   const go = (next: View, entryId?: string) => {
     // повторное нажатие на открытый раздел ничего не делает — без лишней анимации
     if (next.name === view.name && (next.name !== "profile" || (view.name === "profile" && view.id === next.id))) return;
     const main = mainRef.current;
     const fromHome = view.name === "home";
     if (main && fromHome) homeScroll.current = main.scrollTop;
-    // из профиля назад аватар не перелетает в карточку — страница просто сменяется
-    const back = view.name === "profile" && next.name === "home";
-    const root = document.documentElement.classList;
-    if (back) {
-      root.add("vt-back");
-      window.setTimeout(() => root.remove("vt-back"), 700);
-    }
+    setAvatarMorph(view.name !== "profile");
     withTransition(() => {
       setView(next);
       setFocusEntry(entryId);
@@ -185,6 +202,12 @@ export default function App() {
       setDrawerClosing(false);
     }, DRAWER_EXIT_MS);
   }, []);
+
+  /** Дописать последние изменения на диск (и создать файл, если его ещё не было) */
+  const saveNow = () => {
+    saveVault({ profiles, catalog, removedDefaults }, setSaveError);
+    return flushVault();
+  };
 
   const patchProfile = (id: string, fn: (p: Profile) => Profile) => setProfiles((ps) => ps.map((p) => (p.id === id ? fn(p) : p)));
   const toggleFavorite = (id: string) => withTransition(() => patchProfile(id, (p) => ({ ...p, favorite: !p.favorite })));
@@ -225,6 +248,7 @@ export default function App() {
       aria-current={view.name === "home" && section === id ? "page" : undefined}
       onClick={() => {
         if (view.name === "home" && section === id) return;
+        setAvatarMorph(view.name !== "profile");
         withTransition(
           () => {
             setSection(id);
@@ -255,15 +279,36 @@ export default function App() {
       <div className="app app-fatal">
         <div className="fatal-card" role="alert">
           <TriangleAlert size={28} className="fatal-icon" />
-          <h1 className="fatal-title">Не удалось открыть хранилище</h1>
-          <p className="fatal-text">{vault.message}</p>
+          <h1 className="fatal-title">{vault.recoverable ? "Введите пароль восстановления" : "Не удалось открыть хранилище"}</h1>
+          <p className="fatal-text">
+            {vault.recoverable
+              ? "Файл создан в другой Windows. После ввода пароля он откроется здесь, и дальше пароль не понадобится."
+              : vault.message}
+          </p>
+          {vault.recoverable && (
+            <RecoveryPrompt
+              action="Открыть"
+              onSubmit={async (password) => {
+                await unlockVault(password);
+                location.reload();
+              }}
+            />
+          )}
           <p className="fatal-text">
             Файл не тронут, приложение ничего в него не запишет. Рядом с ним в папке backups лежат резервные копии
-            за последние дни: можно закрыть приложение и заменить vault.dat одной из них.
+            за последние дни: можно закрыть приложение и заменить vault.dat одной из них. Если папку с данными
+            перенесли или переименовали, укажите её заново.
           </p>
+          {locateError && <p className="form-error">{locateError}</p>}
           <div className="fatal-actions">
             <button className="btn" onClick={() => revealVault().catch(() => {})}>
               <FolderOpen size={15} /> Открыть папку
+            </button>
+            <button
+              className="btn"
+              onClick={() => locateVault().then((ok) => ok && location.reload(), (e) => setLocateError(String(e)))}
+            >
+              <FolderInput size={15} /> Указать папку
             </button>
             <button className="btn btn-primary" onClick={() => location.reload()}>
               <RotateCw size={15} /> Попробовать снова
@@ -314,7 +359,10 @@ export default function App() {
             onOpen={(id, entryId) => go({ name: "profile", id }, entryId)}
             onToggleFavorite={toggleFavorite}
             onAddProfile={() => openDrawer({ type: "profile" })}
-            onOpenImport={() => go({ name: "settings" })}
+            onOpenImport={() => {
+              setSettingsTab("data");
+              go({ name: "settings" });
+            }}
           />
         )}
 
@@ -376,6 +424,11 @@ export default function App() {
 
         {view.name === "settings" && (
           <Settings
+            tab={settingsTab}
+            setTab={(tab) => {
+              setSettingsTab(tab);
+              if (mainRef.current) mainRef.current.scrollTop = 0;
+            }}
             theme={theme}
             setTheme={(id) => withTransition(() => setTheme(id))}
             accent={accent}
@@ -387,6 +440,21 @@ export default function App() {
               notify(`«${item.name}» добавлен в каталог`);
             }}
             usage={usage}
+            onSetRecovery={async (password) => {
+              await saveNow();
+              await setRecovery(password);
+              notify("Пароль восстановления сохранён");
+            }}
+            onClearRecovery={async () => {
+              await saveNow();
+              await clearRecovery();
+              notify("Пароль восстановления убран");
+            }}
+            onMoveData={async (reset) => {
+              await saveNow();
+              const moved = await moveVault(reset);
+              if (moved) notify("Папка с данными изменена");
+            }}
             titlebar={titlebar}
             setTitlebar={setTitlebar}
             onRemoveItem={(id) => {
